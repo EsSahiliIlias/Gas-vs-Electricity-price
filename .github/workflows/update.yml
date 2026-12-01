@@ -1,0 +1,41 @@
+name: Prijzen bijwerken
+
+on:
+  schedule:
+    # Tijden in UTC. De prijzen van morgen komen rond 13:00 NL-tijd binnen.
+    # Twee runs voor de zekerheid (GitHub-cron loopt soms wat achter).
+    - cron: "17 12 * * *"   # 13:17 (winter) / 14:17 (zomer) NL-tijd
+    - cron: "47 15 * * *"   # 16:47 / 17:47 NL-tijd
+  workflow_dispatch: {}     # handmatig starten via tabblad Actions
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prijzen
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prijzen ophalen
+        run: python fetch.py
+
+      - name: Wijzigingen committen
+        run: |
+          git config user.name "prijzen-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "Geen nieuwe data."
+          else
+            git commit -m "Prijzen bijgewerkt $(date -u +%Y-%m-%d)"
+            git push
+          fi

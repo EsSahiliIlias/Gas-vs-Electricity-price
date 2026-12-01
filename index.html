@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stroom vs gas</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="theme-color" content="#1D9E75">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+  :root { --bg:#f6f6f3; --card:#fff; --text:#1f1f1d; --muted:#6b6a65; --border:#e4e2da;
+          --elec:#D85A30; --gas:#185FA5; --plant:#1D9E75; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1b1b1a; --card:#252523; --text:#ecebe6; --muted:#a3a19a; --border:#3a3936;
+            --elec:#F0997B; --gas:#85B7EB; --plant:#5DCAA5; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 16px 16px 40px; }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  h1 { font-size: 20px; font-weight: 600; margin: 4px 0; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .label { font-size: 12px; color: var(--muted); }
+  .value { font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-top: 12px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+  .seg { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; background:transparent; color:var(--text); padding:6px 10px; font-size:13px; cursor:pointer; }
+  .seg button.on { background: var(--text); color: var(--bg); }
+  .chart { position: relative; height: 300px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+  button.link { background:none; border:0; color:var(--muted); text-decoration:underline; cursor:pointer; font-size:13px; padding:0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Stroom vs gas</h1>
+    <span class="muted" id="status">Laden…</span>
+  </header>
+
+  <section class="cards">
+    <div class="card"><div class="label">Stroom vandaag (gem.)</div><div class="value" id="c-elec">–</div><div class="sub" id="c-elec-sub"></div></div>
+    <div class="card"><div class="label">Gas vandaag</div><div class="value" id="c-gas">–</div><div class="sub" id="c-gas-sub"></div></div>
+    <div class="card"><div class="label">Stroom ÷ gas</div><div class="value" id="c-ratio">–</div><div class="sub">≈ 2× = gascentrale zet de prijs</div></div>
+    <div class="card"><div class="label">Stroom morgen (gem.)</div><div class="value" id="c-tom">–</div><div class="sub" id="c-tom-sub">beschikbaar na ±13:00</div></div>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2>Dagprijzen (€/MWh, excl. btw)</h2>
+      <div class="seg" id="range">
+        <button data-d="30">30d</button><button data-d="90" class="on">90d</button>
+        <button data-d="365">1j</button><button data-d="730">2j</button>
+      </div>
+    </div>
+    <div class="chart"><canvas id="daily"></canvas></div>
+    <div class="note" id="corr"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2>Uurprijs stroom</h2>
+      <div class="seg" id="day">
+        <button data-k="today" class="on">Vandaag</button><button data-k="tomorrow">Morgen</button>
+      </div>
+    </div>
+    <div class="chart"><canvas id="hourly"></canvas></div>
+    <div class="note">Stippellijn = brandstofkosten van een gascentrale (gasprijs ÷ 50% rendement). Uren onder die lijn: zon en wind drukken de prijs. Uren erboven: gascentrales (plus CO₂-kosten) zetten de prijs.</div>
+  </section>
+
+  <p class="note">Bron: EnergyZero API (EPEX day-ahead stroom, TTF day-ahead gas). Gas omgerekend met 9,769 kWh/m³.
+    Dagelijks bijgewerkt door GitHub Actions.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (v, d=0) => v == null ? '–' : v.toLocaleString('nl-NL', {minimumFractionDigits:d, maximumFractionDigits:d});
+const iso = d => d.toLocaleDateString('sv-SE', {timeZone: 'Europe/Amsterdam'});
+const today = iso(new Date());
+const tomorrow = iso(new Date(Date.now() + 864e5));
+let dailyChart, hourlyChart, days = 90, dayKey = 'today', dailyData = [], allDaily = null, hourlyAll = null;
+
+async function j(url) { const r = await fetch(url + '?t=' + Date.now(), {cache:'no-store'}); return r.json(); }
+
+function pearson(xs, ys) {
+  const n = xs.length; if (n < 3) return null;
+  const mx = xs.reduce((a,b)=>a+b,0)/n, my = ys.reduce((a,b)=>a+b,0)/n;
+  let sxy=0, sxx=0, syy=0;
+  for (let i=0;i<n;i++){ const dx=xs[i]-mx, dy=ys[i]-my; sxy+=dx*dy; sxx+=dx*dx; syy+=dy*dy; }
+  return sxy / Math.sqrt(sxx*syy);
+}
+
+function baseOpts(extra={}) {
+  Chart.defaults.color = css('--muted');
+  Chart.defaults.borderColor = css('--border');
+  return Object.assign({
+    responsive:true, maintainAspectRatio:false, animation:false,
+    interaction:{mode:'index', intersect:false},
+    plugins:{ legend:{ position:'bottom', labels:{ boxWidth:12, usePointStyle:true } },
+      tooltip:{ callbacks:{ label: c => `${c.dataset.label}: €${fmt(c.parsed.y,1)}/MWh` } } },
+    scales:{ y:{ title:{display:true, text:'€/MWh'} } }
+  }, extra);
+}
+
+async function loadDaily() {
+  if (!allDaily) {
+    allDaily = await j('data/daily.json');
+    allDaily.forEach(r => r.gas_plant = r.gas != null ? Math.round(r.gas / 0.5 * 100) / 100 : null);
+  }
+  const since = iso(new Date(Date.now() - days * 864e5));
+  dailyData = allDaily.filter(r => r.date >= since);
+  const labels = dailyData.map(r => days > 90 ? r.date.slice(2, 7) : r.date.slice(5));
+  const ds = [
+    {label:'Stroom (gem.)', data: dailyData.map(r=>r.elec), borderColor:css('--elec'), backgroundColor:css('--elec'), pointRadius:0, borderWidth:2, tension:.2},
+    {label:'Gas', data: dailyData.map(r=>r.gas), borderColor:css('--gas'), backgroundColor:css('--gas'), pointRadius:0, borderWidth:2, tension:.2},
+    {label:'Gas ÷ 50% (gascentrale)', data: dailyData.map(r=>r.gas_plant), borderColor:css('--plant'), backgroundColor:css('--plant'), borderDash:[6,4], pointRadius:0, borderWidth:2, tension:.2},
+  ];
+  if (dailyChart) { dailyChart.data.labels = labels; dailyChart.data.datasets = ds; dailyChart.update(); }
+  else dailyChart = new Chart(document.getElementById('daily'), {type:'line', data:{labels, datasets:ds}, options:baseOpts()});
+
+  const both = dailyData.filter(r => r.elec != null && r.gas != null && r.date <= today);
+  const r = pearson(both.map(x=>x.gas), both.map(x=>x.elec));
+  const ratio = both.length ? both.reduce((a,x)=>a+x.elec,0) / both.reduce((a,x)=>a+x.gas,0) : null;
+  document.getElementById('corr').textContent = r == null ? '' :
+    `Correlatie stroom–gas over deze periode: r = ${fmt(r,2)} · stroom is gemiddeld ${fmt(ratio,2)}× de gasprijs (${both.length} dagen).`;
+
+  const t = dailyData.find(x => x.date === today), m = dailyData.find(x => x.date === tomorrow);
+  document.getElementById('c-elec').textContent = t?.elec != null ? `€${fmt(t.elec)}` : '–';
+  document.getElementById('c-elec-sub').textContent = t?.elec != null ? `${fmt(t.elec/10,1)} ct/kWh · min ${fmt(t.elec_min)} / max ${fmt(t.elec_max)}` : '';
+  document.getElementById('c-gas').textContent = t?.gas != null ? `€${fmt(t.gas)}` : '–';
+  document.getElementById('c-gas-sub').textContent = t?.gas != null ? `€${fmt(t.gas*9.769/1000,3)}/m³ · per MWh` : '';
+  document.getElementById('c-ratio').textContent = (t?.elec != null && t?.gas) ? `${fmt(t.elec/t.gas,2)}×` : '–';
+  document.getElementById('c-tom').textContent = m?.elec != null ? `€${fmt(m.elec)}` : 'nog niet';
+  document.getElementById('c-tom-sub').textContent = m?.elec != null ? `${fmt(m.elec/10,1)} ct/kWh` : 'beschikbaar na ±13:00';
+}
+
+async function loadHourly() {
+  const d = dayKey === 'today' ? today : tomorrow;
+  if (!hourlyAll) hourlyAll = await j('data/hourly.json');
+  const rows = (hourlyAll[d] || []).map(([hour, elec]) => ({hour, elec}));
+  const gp = dailyData.find(x => x.date === d)?.gas_plant ?? dailyData.filter(x=>x.gas_plant!=null).at(-1)?.gas_plant;
+  const labels = rows.map(r => String(r.hour).padStart(2,'0') + ':00');
+  const colors = rows.map(r => r.elec < 0 ? css('--plant') : css('--elec'));
+  const ds = [
+    {type:'bar', label:'Stroom', data: rows.map(r=>r.elec), backgroundColor: colors, borderRadius:3},
+    {type:'line', label:'Gas ÷ 50%', data: rows.map(()=>gp ?? null), borderColor:css('--plant'), borderDash:[6,4], pointRadius:0, borderWidth:2},
+  ];
+  if (hourlyChart) { hourlyChart.data.labels = labels; hourlyChart.data.datasets = ds; hourlyChart.update(); }
+  else hourlyChart = new Chart(document.getElementById('hourly'), {data:{labels, datasets:ds}, options:baseOpts()});
+}
+
+async function loadStatus() {
+  const s = await j('data/meta.json');
+  const t = new Date(s.updated).toLocaleString('nl-NL', {timeZone:'Europe/Amsterdam', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+  document.getElementById('status').textContent = `Bijgewerkt ${t}` + (s.errors?.length ? ' · let op: fout bij ophalen' : '');
+}
+
+async function refresh() { allDaily = null; hourlyAll = null; await loadDaily(); await loadHourly(); await loadStatus(); }
+
+document.getElementById('range').onclick = e => {
+  if (!e.target.dataset.d) return; days = +e.target.dataset.d;
+  document.querySelectorAll('#range button').forEach(b => b.classList.toggle('on', b === e.target)); loadDaily().then(loadHourly);
+};
+document.getElementById('day').onclick = e => {
+  if (!e.target.dataset.k) return; dayKey = e.target.dataset.k;
+  document.querySelectorAll('#day button').forEach(b => b.classList.toggle('on', b === e.target)); loadHourly();
+};
+
+refresh();
+setInterval(refresh, 10 * 60 * 1000);
+</script>
+</body>
+</html>
