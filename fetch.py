@@ -19,6 +19,7 @@ import argparse
 import json
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -69,10 +70,17 @@ def today_be():
 def http_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "energie-app/2.0"})
     last = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code == 429:  # te veel verzoeken: wachten (Retry-After als die er is)
+                wait = int(e.headers.get("Retry-After") or 0) or 20 * (attempt + 1)
+                time.sleep(min(wait, 120))
+            else:
+                time.sleep(3 * (attempt + 1))
         except Exception as e:
             last = e
             time.sleep(3 * (attempt + 1))
@@ -104,20 +112,21 @@ def fetch_gas(start, end):
     return out
 
 
-def collect(fetch, start, end, errors, label):
-    """Haal op in blokken en groepeer per lokale datum: {datum: [(\"HH:MM\", prijs), ...]}."""
+def collect(fetch, ranges, errors, label, pause=0.3):
+    """Haal de datumbereiken op in blokken en groepeer per lokale datum: {datum: [("HH:MM", prijs), ...]}."""
     per_day = defaultdict(dict)
-    cur = start
-    while cur <= end:
-        chunk_end = min(cur + timedelta(days=CHUNK_DAYS - 1), end)
-        try:
-            for ts, v in fetch(cur, chunk_end):
-                loc = to_local(ts)
-                per_day[loc.date().isoformat()][loc.strftime("%H:%M")] = v  # dubbel 02:xx in oktober: laatste telt
-        except Exception as e:
-            errors.append(f"{label} {cur}..{chunk_end}: {e}")
-        time.sleep(0.3)
-        cur = chunk_end + timedelta(days=1)
+    for start, end in ranges:
+        cur = start
+        while cur <= end:
+            chunk_end = min(cur + timedelta(days=CHUNK_DAYS - 1), end)
+            try:
+                for ts, v in fetch(cur, chunk_end):
+                    loc = to_local(ts)
+                    per_day[loc.date().isoformat()][loc.strftime("%H:%M")] = v  # dubbel 02:xx in oktober: laatste telt
+            except Exception as e:
+                errors.append(f"{label} {cur}..{chunk_end}: {e}")
+            time.sleep(pause)
+            cur = chunk_end + timedelta(days=1)
     return {d: sorted(slots.items()) for d, slots in per_day.items()}
 
 
@@ -131,11 +140,21 @@ def save(path, obj):
     path.write_text(json.dumps(obj, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
-def start_for(daily, field, today, days):
-    have = [d for d, r in daily.items() if r.get(field) is not None]
-    if not have:
-        return today - timedelta(days=days)
-    return max(date.fromisoformat(max(have)) - timedelta(days=2), today - timedelta(days=days))
+def missing_ranges(daily, field, today, days, end):
+    """Datumbereiken zonder data (gaten worden zo vanzelf opgevuld). Gisteren t/m morgen altijd opnieuw."""
+    first = today - timedelta(days=days)
+    todo, d = [], first
+    while d <= end:
+        if d >= today - timedelta(days=1) or daily.get(d.isoformat(), {}).get(field) is None:
+            todo.append(d)
+        d += timedelta(days=1)
+    ranges = []
+    for d in todo:
+        if ranges and ranges[-1][1] + timedelta(days=1) == d:
+            ranges[-1][1] = d
+        else:
+            ranges.append([d, d])
+    return [tuple(r) for r in ranges]
 
 
 def main():
@@ -151,8 +170,8 @@ def main():
     end = today + timedelta(days=1)   # morgen komt rond 13:00 binnen
     errors = []
 
-    elec = collect(fetch_elec_be, start_for(daily, "elec", today, args.days), end, errors, "stroom BE")
-    gas = collect(fetch_gas, start_for(daily, "gas", today, args.days), end, errors, "gas")
+    elec = collect(fetch_elec_be, missing_ranges(daily, "elec", today, args.days, end), errors, "stroom BE", pause=2)
+    gas = collect(fetch_gas, missing_ranges(daily, "gas", today, args.days, end), errors, "gas")
 
     changed = set()
     months = defaultdict(dict)  # 'YYYY-MM' -> {datum: [[HH:MM, prijs], ...]}
