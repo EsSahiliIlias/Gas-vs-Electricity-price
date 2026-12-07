@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
-Haalt de Nederlandse day-ahead stroomprijs (EPEX) en gasprijs (TTF) op via de
-publieke EnergyZero API en werkt de JSON-bestanden in data/ bij.
-Draait dagelijks via GitHub Actions (.github/workflows/update.yml), maar kan ook lokaal:
+Haalt de Belgische day-ahead stroomprijs (EPEX, prijszone BE) en de day-ahead gasprijs op
+en werkt de JSON-bestanden in data/ bij. Draait dagelijks via GitHub Actions
+(.github/workflows/update.yml), maar kan ook lokaal:
 
-    python fetch.py            # bijwerken (eerste keer: 2 jaar historie)
-    python fetch.py --days 365 # andere lengte historie bij eerste run
+    python fetch.py             # bijwerken (eerste keer: 2 jaar historie)
+    python fetch.py --days 365  # andere lengte historie bij eerste run
+
+Bronnen (gratis, geen API-sleutel):
+- Stroom BE: Energy-Charts API van Fraunhofer ISE (EPEX day-ahead, per kwartier of uur)
+- Gas: TTF day-ahead via de EnergyZero API. Voor de Belgische ZTP bestaat geen vrij
+  beschikbare dagprijs; de ZTP volgt de TTF bijna één op één.
 
 Alleen standaardbibliotheek, geen pip install nodig.
 """
@@ -20,14 +25,14 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-API = "https://api.energyzero.nl/v1/energyprices"
-KWH_PER_M3_GAS = 9.769
+API_BE = "https://api.energy-charts.info/price"
+API_GAS = "https://api.energyzero.nl/v1/energyprices"
+KWH_PER_M3_TTF = 9.769     # EnergyZero geeft gas in €/m³ (Groningen-kwaliteit) -> omrekenen naar €/MWh
 CHUNK_DAYS = 31
-HOURLY_KEEP_DAYS = 14
 DATA = Path(__file__).resolve().parent / "data"
 
 
-# ------------------------------------------------------------ tijdzone NL
+# ------------------------------------------------------------ tijdzone België (= NL)
 def _last_sunday(year, month):
     d = date(year, month, 31)
     while d.weekday() != 6:
@@ -35,7 +40,8 @@ def _last_sunday(year, month):
     return d
 
 
-def nl_offset_hours(utc_dt):
+def be_offset_hours(utc_dt):
+    """Europe/Brussels: CEST (+2) tussen laatste zondag maart en oktober 01:00 UTC, anders CET (+1)."""
     y = utc_dt.year
     start = datetime.combine(_last_sunday(y, 3), datetime.min.time(), timezone.utc) + timedelta(hours=1)
     end = datetime.combine(_last_sunday(y, 10), datetime.min.time(), timezone.utc) + timedelta(hours=1)
@@ -46,60 +52,90 @@ def local_midnight_utc(d):
     base = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
     for off in (1, 2):
         cand = base - timedelta(hours=off)
-        if nl_offset_hours(cand) == off:
+        if be_offset_hours(cand) == off:
             return cand
     return base - timedelta(hours=1)
 
 
 def to_local(utc_dt):
-    return utc_dt + timedelta(hours=nl_offset_hours(utc_dt))
+    return utc_dt + timedelta(hours=be_offset_hours(utc_dt))
 
 
-def today_nl():
+def today_be():
     return to_local(datetime.now(timezone.utc)).date()
 
 
 # ------------------------------------------------------------ ophalen
-def fetch_range(kind, start, end):
-    """Uurprijzen voor lokale datums start..end. Geeft [(ts_utc, €/MWh excl. btw)]."""
-    frm = local_midnight_utc(start)
-    till = local_midnight_utc(end + timedelta(days=1)) - timedelta(milliseconds=1)
-    params = {
-        "fromDate": frm.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-        "tillDate": till.strftime("%Y-%m-%dT%H:%M:%S.999Z"),
-        "interval": 4,
-        "usageType": 1 if kind == "elec" else 2,
-        "inclBtw": "false",
-    }
-    url = API + "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": "energie-app/1.0"})
+def http_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "energie-app/2.0"})
     last = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = json.load(r)
-            break
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
         except Exception as e:
             last = e
             time.sleep(3 * (attempt + 1))
-    else:
-        raise last
+    raise last
+
+
+def fetch_elec_be(start, end):
+    """Day-ahead prijzen BE voor lokale datums start..end. [(ts_utc, €/MWh)]."""
+    q = urllib.parse.urlencode({"bzn": "BE", "start": start.isoformat(), "end": end.isoformat()})
+    data = http_json(API_BE + "?" + q)
+    return [(datetime.fromtimestamp(ts, timezone.utc), float(v))
+            for ts, v in zip(data.get("unix_seconds", []), data.get("price", [])) if v is not None]
+
+
+def fetch_gas(start, end):
+    """Gas day-ahead (TTF) per uur voor lokale datums start..end. [(ts_utc, €/MWh excl. btw)]."""
+    frm = local_midnight_utc(start)
+    till = local_midnight_utc(end + timedelta(days=1)) - timedelta(milliseconds=1)
+    q = urllib.parse.urlencode({
+        "fromDate": frm.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "tillDate": till.strftime("%Y-%m-%dT%H:%M:%S.999Z"),
+        "interval": 4, "usageType": 2, "inclBtw": "false",
+    })
+    data = http_json(API_GAS + "?" + q)
     out = []
     for p in data.get("Prices", []):
         ts = datetime.strptime(p["readingDate"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-        price = float(p["price"])
-        out.append((ts, price * 1000 if kind == "elec" else price / KWH_PER_M3_GAS * 1000))
+        out.append((ts, float(p["price"]) / KWH_PER_M3_TTF * 1000))
     return out
 
 
-def load(name, default):
-    f = DATA / name
-    return json.loads(f.read_text()) if f.exists() else default
+def collect(fetch, start, end, errors, label):
+    """Haal op in blokken en groepeer per lokale datum: {datum: [(\"HH:MM\", prijs), ...]}."""
+    per_day = defaultdict(dict)
+    cur = start
+    while cur <= end:
+        chunk_end = min(cur + timedelta(days=CHUNK_DAYS - 1), end)
+        try:
+            for ts, v in fetch(cur, chunk_end):
+                loc = to_local(ts)
+                per_day[loc.date().isoformat()][loc.strftime("%H:%M")] = v  # dubbel 02:xx in oktober: laatste telt
+        except Exception as e:
+            errors.append(f"{label} {cur}..{chunk_end}: {e}")
+        time.sleep(0.3)
+        cur = chunk_end + timedelta(days=1)
+    return {d: sorted(slots.items()) for d, slots in per_day.items()}
 
 
-def save(name, obj):
-    DATA.mkdir(exist_ok=True)
-    (DATA / name).write_text(json.dumps(obj, separators=(",", ":"), ensure_ascii=False) + "\n")
+# ------------------------------------------------------------ opslag
+def load(path, default):
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def save(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, separators=(",", ":"), ensure_ascii=False) + "\n")
+
+
+def start_for(daily, field, today, days):
+    have = [d for d, r in daily.items() if r.get(field) is not None]
+    if not have:
+        return today - timedelta(days=days)
+    return max(date.fromisoformat(max(have)) - timedelta(days=2), today - timedelta(days=days))
 
 
 def main():
@@ -107,66 +143,56 @@ def main():
     ap.add_argument("--days", type=int, default=730, help="historie bij eerste run")
     args = ap.parse_args()
 
-    daily = {r["date"]: r for r in load("daily.json", [])}
-    hourly = load("hourly.json", {})
-    today = today_nl()
-    end = today + timedelta(days=1)
-    start = (max(date.fromisoformat(max(daily)) - timedelta(days=2), today - timedelta(days=args.days))
-             if daily else today - timedelta(days=args.days))
+    daily_file = DATA / "daily.json"
+    daily = {r["date"]: r for r in load(daily_file, [])}
+    today = today_be()
+    end = today + timedelta(days=1)   # morgen komt rond 13:00 binnen
+    errors = []
 
-    elec, gas, errors = defaultdict(list), defaultdict(list), []
-    cur = start
-    while cur <= end:
-        chunk_end = min(cur + timedelta(days=CHUNK_DAYS - 1), end)
-        for kind in ("elec", "gas"):
-            try:
-                for ts, v in fetch_range(kind, cur, chunk_end):
-                    loc = to_local(ts)
-                    if kind == "elec":
-                        elec[loc.date().isoformat()].append((loc.hour, v))
-                    else:
-                        gas[loc.date().isoformat()].append(v)
-            except Exception as e:
-                errors.append(f"{kind} {cur}..{chunk_end}: {e}")
-            time.sleep(0.3)
-        cur = chunk_end + timedelta(days=1)
+    elec = collect(fetch_elec_be, start_for(daily, "elec", today, args.days), end, errors, "stroom BE")
+    gas = collect(fetch_gas, start_for(daily, "gas", today, args.days), end, errors, "gas")
 
     changed = 0
-    for d, hours in elec.items():
-        vals = [v for _, v in hours]
-        if len(vals) < 20:  # onvolledige dag (bv. morgen nog niet gepubliceerd)
-            continue
-        g = gas.get(d)
-        row = {
-            "date": d,
-            "elec": round(sum(vals) / len(vals), 2),
-            "elec_min": round(min(vals), 2),
-            "elec_max": round(max(vals), 2),
-            "gas": round(sum(g) / len(g), 2) if g else daily.get(d, {}).get("gas"),
-        }
+    months = defaultdict(dict)  # 'YYYY-MM' -> {datum: [[HH:MM, prijs], ...]}
+
+    def update(d, fields):
+        nonlocal changed
+        row = dict(daily.get(d, {"date": d, "elec": None, "elec_min": None, "elec_max": None, "gas": None}))
+        row.update(fields)
         if daily.get(d) != row:
             daily[d] = row
             changed += 1
-        hourly[d] = [[h, round(v, 2)] for h, v in hours]
-    for d, g in gas.items():  # gas bekend maar stroom nog niet
-        if d not in daily:
-            daily[d] = {"date": d, "elec": None, "elec_min": None, "elec_max": None, "gas": round(sum(g) / len(g), 2)}
-            changed += 1
 
-    cutoff = (today - timedelta(days=HOURLY_KEEP_DAYS)).isoformat()
-    hourly = {d: v for d, v in sorted(hourly.items()) if d >= cutoff}
+    for d, slots in elec.items():
+        vals = [v for _, v in slots]
+        if len(vals) < 20:   # onvolledige dag
+            continue
+        update(d, {"elec": round(sum(vals) / len(vals), 2),
+                   "elec_min": round(min(vals), 2), "elec_max": round(max(vals), 2)})
+        months[d[:7]][d] = [[t, round(v, 2)] for t, v in slots]
+    for d, slots in gas.items():
+        vals = [v for _, v in slots]
+        update(d, {"gas": round(sum(vals) / len(vals), 2)})
 
-    save("daily.json", [daily[d] for d in sorted(daily)])
-    save("hourly.json", hourly)
-    save("meta.json", {
+    # dagprijzen per maand bewaren (alle dagen, zodat je elke vorige dag kunt bekijken)
+    for m, days_in_month in months.items():
+        f = DATA / "day" / f"{m}.json"
+        existing = load(f, {})
+        existing.update(days_in_month)
+        save(f, dict(sorted(existing.items())))
+
+    save(daily_file, [daily[d] for d in sorted(daily)])
+    save(DATA / "meta.json", {
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "days": len(daily),
+        "first": min(daily) if daily else None,
+        "last_elec": max((d for d, r in daily.items() if r.get("elec") is not None), default=None),
         "errors": errors[-5:],
     })
     print(f"{changed} dagen bijgewerkt, {len(daily)} dagen totaal, {len(errors)} fouten")
     for e in errors:
         print("  fout:", e)
-    if errors and not changed and not daily:
+    if errors and not daily:
         sys.exit(1)
 
 
