@@ -157,6 +157,86 @@ def missing_ranges(daily, field, today, days, end):
     return [tuple(r) for r in ranges]
 
 
+# ------------------------------------------------------------ productiemix (Elia)
+ELIA = "https://opendata.elia.be/api/explore/v2.1/catalog/datasets"
+ELIA_DATASET = "ods176"      # day-ahead productieplanning per brandstof (zoals de grafiek op elia.be)
+MIX_DAYS = 60                # zoveel dagen terug bij de eerste run
+_ELIA_FIELDS = {}
+
+
+def elia_fields():
+    """Zoek de veldnamen (tijd, brandstof, vermogen) op in de dataset-beschrijving van Elia."""
+    if not _ELIA_FIELDS:
+        meta = http_json(f"{ELIA}/{ELIA_DATASET}")
+        fields = meta.get("fields") or meta.get("dataset", {}).get("fields", [])
+        time_f = next(f["name"] for f in fields if f.get("type") == "datetime")
+        fuel_f = next((f["name"] for f in fields if "fuel" in f["name"].lower() and f.get("type") == "text"),
+                      next(f["name"] for f in fields if f.get("type") == "text"))
+        nums = [f["name"] for f in fields if f.get("type") in ("double", "int", "decimal")]
+        value_f = next((n for n in nums if "schedule" in n.lower() or "generation" in n.lower()), nums[0])
+        _ELIA_FIELDS.update(time=time_f, fuel=fuel_f, value=value_f)
+        print("Elia-velden:", _ELIA_FIELDS)
+    return _ELIA_FIELDS
+
+
+def fetch_mix(start, end):
+    """Geplande productie per brandstof (MW) per kwartier voor lokale datums start..end."""
+    f = elia_fields()
+    frm = local_midnight_utc(start).strftime("%Y-%m-%dT%H:%M:%SZ")
+    till = local_midnight_utc(end + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({
+        "where": f"{f['time']} >= date'{frm}' AND {f['time']} < date'{till}'",
+        "select": f"{f['time']},{f['fuel']},{f['value']}",
+        "timezone": "UTC",
+    })
+    rows = http_json(f"{ELIA}/{ELIA_DATASET}/exports/json?{q}")
+    per_day = defaultdict(lambda: defaultdict(dict))
+    for r in rows:
+        if r.get(f["value"]) is None or not r.get(f["fuel"]):
+            continue
+        ts = datetime.fromisoformat(str(r[f["time"]]).replace("Z", "+00:00")).astimezone(timezone.utc)
+        loc = to_local(ts)
+        per_day[loc.date().isoformat()][str(r[f["fuel"]])][loc.strftime("%H:%M")] = float(r[f["value"]])
+    return per_day
+
+
+def update_mix(today, end, errors):
+    """Bewaar de productiemix per maand in data/mix/JJJJ-MM.json als {datum: {"t": [...], "fuels": {naam: [...]}}}."""
+    have = set()
+    for f in (DATA / "mix").glob("*.json"):
+        have |= set(load(f, {}).keys())
+    todo = [today - timedelta(days=i) for i in range(MIX_DAYS, -2, -1)]
+    todo = [d for d in todo if d.isoformat() not in have or d >= today - timedelta(days=1)]
+    if not todo:
+        return
+    months = defaultdict(dict)
+    cur, last = todo[0], todo[-1]
+    while cur <= last:
+        chunk_end = min(cur + timedelta(days=6), last)
+        try:
+            for d, fuels in fetch_mix(cur, chunk_end).items():
+                times = sorted({t for v in fuels.values() for t in v})
+                if len(times) < 20:
+                    continue
+                months[d[:7]][d] = {
+                    "t": times,
+                    "fuels": {fu: [round(v.get(t, 0), 1) for t in times]
+                              for fu, v in sorted(fuels.items()) if any(abs(x) > 0.05 for x in v.values())},
+                }
+        except Exception as e:
+            errors.append(f"productiemix {cur}..{chunk_end}: {e}")
+            if not _ELIA_FIELDS:
+                break  # dataset onbereikbaar: niet blijven proberen
+        time.sleep(1)
+        cur = chunk_end + timedelta(days=1)
+    for m, days_in_month in months.items():
+        f = DATA / "mix" / f"{m}.json"
+        existing = load(f, {})
+        existing.update(days_in_month)
+        save(f, dict(sorted(existing.items())))
+    print(f"productiemix: {sum(len(v) for v in months.values())} dagen bijgewerkt")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=730, help="historie bij eerste run")
@@ -200,6 +280,8 @@ def main():
         existing = load(f, {})
         existing.update(days_in_month)
         save(f, dict(sorted(existing.items())))
+
+    update_mix(today, end, errors)
 
     save(daily_file, [daily[d] for d in sorted(daily)])
     save(DATA / "meta.json", {
