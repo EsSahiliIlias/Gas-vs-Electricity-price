@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """
-Haalt de Belgische day-ahead stroomprijs (EPEX, prijszone BE) en de day-ahead gasprijs op
-en werkt de JSON-bestanden in data/ bij. Draait dagelijks via GitHub Actions
-(.github/workflows/update.yml), maar kan ook lokaal:
+Fetches the Belgian day-ahead electricity price (EPEX, BE bidding zone), the day-ahead gas price
+and Elia's generation schedule by fuel, and updates the JSON files in data/. Runs daily via
+GitHub Actions (.github/workflows/update.yml), but also works locally:
 
-    python fetch.py             # bijwerken (eerste keer: 2 jaar historie)
-    python fetch.py --days 365  # andere lengte historie bij eerste run
+    python fetch.py             # update (first run: 2 years of history)
+    python fetch.py --days 365  # different history length on the first run
 
-Bronnen (gratis, geen API-sleutel):
-- Stroom BE: Energy-Charts API van Fraunhofer ISE (EPEX day-ahead, per kwartier of uur)
-- Gas: TTF day-ahead via de EnergyZero API. Voor de Belgische ZTP bestaat geen vrij
-  beschikbare dagprijs; de ZTP volgt de TTF bijna één op één.
+Sources (free, no API key):
+- Electricity BE: Energy-Charts API by Fraunhofer ISE (EPEX day-ahead, per quarter hour or hour)
+- Gas: TTF day-ahead via the EnergyZero API. There is no freely available daily price for the
+  Belgian ZTP hub; ZTP tracks TTF almost one-to-one.
+- Generation schedule by fuel: Elia Open Data (dataset ods176)
 
-Alleen standaardbibliotheek, geen pip install nodig.
+Standard library only, no pip install needed.
 """
 
 import argparse
@@ -28,12 +29,12 @@ from pathlib import Path
 
 API_BE = "https://api.energy-charts.info/price"
 API_GAS = "https://api.energyzero.nl/v1/energyprices"
-KWH_PER_M3_TTF = 9.769     # EnergyZero geeft gas in €/m³ (Groningen-kwaliteit) -> omrekenen naar €/MWh
+KWH_PER_M3_TTF = 9.769     # EnergyZero gives gas in €/m³ (Groningen quality) -> convert to €/MWh
 CHUNK_DAYS = 31
 DATA = Path(__file__).resolve().parent / "data"
 
 
-# ------------------------------------------------------------ tijdzone België (= NL)
+# ------------------------------------------------------------ time zone Belgium (= NL)
 def _last_sunday(year, month):
     d = date(year, month, 31)
     while d.weekday() != 6:
@@ -42,7 +43,7 @@ def _last_sunday(year, month):
 
 
 def be_offset_hours(utc_dt):
-    """Europe/Brussels: CEST (+2) tussen laatste zondag maart en oktober 01:00 UTC, anders CET (+1)."""
+    """Europe/Brussels: CEST (+2) between the last Sunday of March and of October 01:00 UTC, otherwise CET (+1)."""
     y = utc_dt.year
     start = datetime.combine(_last_sunday(y, 3), datetime.min.time(), timezone.utc) + timedelta(hours=1)
     end = datetime.combine(_last_sunday(y, 10), datetime.min.time(), timezone.utc) + timedelta(hours=1)
@@ -66,7 +67,7 @@ def today_be():
     return to_local(datetime.now(timezone.utc)).date()
 
 
-# ------------------------------------------------------------ ophalen
+# ------------------------------------------------------------ fetching
 def http_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "energie-app/2.0"})
     last = None
@@ -76,7 +77,7 @@ def http_json(url):
                 return json.load(r)
         except urllib.error.HTTPError as e:
             last = e
-            if e.code == 429:  # te veel verzoeken: wachten (Retry-After als die er is)
+            if e.code == 429:  # too many requests: wait (Retry-After if present)
                 wait = int(e.headers.get("Retry-After") or 0) or 20 * (attempt + 1)
                 time.sleep(min(wait, 120))
             else:
@@ -88,7 +89,7 @@ def http_json(url):
 
 
 def fetch_elec_be(start, end):
-    """Day-ahead prijzen BE voor lokale datums start..end. [(ts_utc, €/MWh)]."""
+    """Day-ahead prices BE for local dates start..end. [(ts_utc, €/MWh)]."""
     q = urllib.parse.urlencode({"bzn": "BE", "start": start.isoformat(), "end": end.isoformat()})
     data = http_json(API_BE + "?" + q)
     return [(datetime.fromtimestamp(ts, timezone.utc), float(v))
@@ -96,7 +97,7 @@ def fetch_elec_be(start, end):
 
 
 def fetch_gas(start, end):
-    """Gas day-ahead (TTF) per uur voor lokale datums start..end. [(ts_utc, €/MWh excl. btw)]."""
+    """Gas day-ahead (TTF) per hour for local dates start..end. [(ts_utc, €/MWh excl. VAT)]."""
     frm = local_midnight_utc(start)
     till = local_midnight_utc(end + timedelta(days=1)) - timedelta(milliseconds=1)
     q = urllib.parse.urlencode({
@@ -113,7 +114,7 @@ def fetch_gas(start, end):
 
 
 def collect(fetch, ranges, errors, label, pause=0.3):
-    """Haal de datumbereiken op in blokken en groepeer per lokale datum: {datum: [("HH:MM", prijs), ...]}."""
+    """Fetch the date ranges in chunks and group by local date: {date: [("HH:MM", price), ...]}."""
     per_day = defaultdict(dict)
     for start, end in ranges:
         cur = start
@@ -122,7 +123,7 @@ def collect(fetch, ranges, errors, label, pause=0.3):
             try:
                 for ts, v in fetch(cur, chunk_end):
                     loc = to_local(ts)
-                    per_day[loc.date().isoformat()][loc.strftime("%H:%M")] = v  # dubbel 02:xx in oktober: laatste telt
+                    per_day[loc.date().isoformat()][loc.strftime("%H:%M")] = v  # duplicate 02:xx in October: last one wins
             except Exception as e:
                 errors.append(f"{label} {cur}..{chunk_end}: {e}")
             time.sleep(pause)
@@ -130,7 +131,7 @@ def collect(fetch, ranges, errors, label, pause=0.3):
     return {d: sorted(slots.items()) for d, slots in per_day.items()}
 
 
-# ------------------------------------------------------------ opslag
+# ------------------------------------------------------------ storage
 def load(path, default):
     return json.loads(path.read_text()) if path.exists() else default
 
@@ -141,7 +142,7 @@ def save(path, obj):
 
 
 def missing_ranges(daily, field, today, days, end):
-    """Datumbereiken zonder data (gaten worden zo vanzelf opgevuld). Gisteren t/m morgen altijd opnieuw."""
+    """Date ranges without data (so gaps fill themselves). Yesterday to tomorrow is always refetched."""
     first = today - timedelta(days=days)
     todo, d = [], first
     while d <= end:
@@ -157,15 +158,15 @@ def missing_ranges(daily, field, today, days, end):
     return [tuple(r) for r in ranges]
 
 
-# ------------------------------------------------------------ productiemix (Elia)
+# ------------------------------------------------------------ generation mix (Elia)
 ELIA = "https://opendata.elia.be/api/explore/v2.1/catalog/datasets"
-ELIA_DATASET = "ods176"      # day-ahead productieplanning per brandstof (zoals de grafiek op elia.be)
-MIX_DAYS = 60                # zoveel dagen terug bij de eerste run
+ELIA_DATASET = "ods176"      # day-ahead generation schedule by fuel (like the chart on elia.be)
+MIX_DAYS = 60                # days of history on the first run
 _ELIA_FIELDS = {}
 
 
 def elia_fields():
-    """Zoek de veldnamen (tijd, brandstof, vermogen) op in de dataset-beschrijving van Elia."""
+    """Look up the field names (time, fuel, power) in Elia's dataset description."""
     if not _ELIA_FIELDS:
         meta = http_json(f"{ELIA}/{ELIA_DATASET}")
         fields = meta.get("fields") or meta.get("dataset", {}).get("fields", [])
@@ -175,12 +176,12 @@ def elia_fields():
         nums = [f["name"] for f in fields if f.get("type") in ("double", "int", "decimal")]
         value_f = next((n for n in nums if "schedule" in n.lower() or "generation" in n.lower()), nums[0])
         _ELIA_FIELDS.update(time=time_f, fuel=fuel_f, value=value_f)
-        print("Elia-velden:", _ELIA_FIELDS)
+        print("Elia fields:", _ELIA_FIELDS)
     return _ELIA_FIELDS
 
 
 def fetch_mix(start, end):
-    """Geplande productie per brandstof (MW) per kwartier voor lokale datums start..end."""
+    """Scheduled generation by fuel (MW) per quarter hour for local dates start..end."""
     f = elia_fields()
     frm = local_midnight_utc(start).strftime("%Y-%m-%dT%H:%M:%SZ")
     till = local_midnight_utc(end + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -201,7 +202,7 @@ def fetch_mix(start, end):
 
 
 def update_mix(today, end, errors):
-    """Bewaar de productiemix per maand in data/mix/JJJJ-MM.json als {datum: {"t": [...], "fuels": {naam: [...]}}}."""
+    """Store the generation mix per month in data/mix/YYYY-MM.json as {date: {"t": [...], "fuels": {name: [...]}}}."""
     have = set()
     for f in (DATA / "mix").glob("*.json"):
         have |= set(load(f, {}).keys())
@@ -224,9 +225,9 @@ def update_mix(today, end, errors):
                               for fu, v in sorted(fuels.items()) if any(abs(x) > 0.05 for x in v.values())},
                 }
         except Exception as e:
-            errors.append(f"productiemix {cur}..{chunk_end}: {e}")
+            errors.append(f"generation mix {cur}..{chunk_end}: {e}")
             if not _ELIA_FIELDS:
-                break  # dataset onbereikbaar: niet blijven proberen
+                break  # dataset unreachable: stop trying
         time.sleep(1)
         cur = chunk_end + timedelta(days=1)
     for m, days_in_month in months.items():
@@ -234,27 +235,27 @@ def update_mix(today, end, errors):
         existing = load(f, {})
         existing.update(days_in_month)
         save(f, dict(sorted(existing.items())))
-    print(f"productiemix: {sum(len(v) for v in months.values())} dagen bijgewerkt")
+    print(f"generation mix: {sum(len(v) for v in months.values())} days updated")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--days", type=int, default=730, help="historie bij eerste run")
+    ap.add_argument("--days", type=int, default=730, help="days of history on the first run")
     args = ap.parse_args()
 
     daily_file = DATA / "daily.json"
     meta = load(DATA / "meta.json", {})
-    # versie 2 = alleen België. Oude (Nederlandse) data wordt bij de eerste run vervangen.
+    # version 2 = Belgium only. Old (Dutch) data is replaced on the first run.
     daily = {r["date"]: r for r in load(daily_file, [])} if meta.get("version") == 2 else {}
     today = today_be()
-    end = today + timedelta(days=1)   # morgen komt rond 13:00 binnen
+    end = today + timedelta(days=1)   # tomorrow arrives around 13:00
     errors = []
 
-    elec = collect(fetch_elec_be, missing_ranges(daily, "elec", today, args.days, end), errors, "stroom BE", pause=2)
+    elec = collect(fetch_elec_be, missing_ranges(daily, "elec", today, args.days, end), errors, "electricity BE", pause=2)
     gas = collect(fetch_gas, missing_ranges(daily, "gas", today, args.days, end), errors, "gas")
 
     changed = set()
-    months = defaultdict(dict)  # 'YYYY-MM' -> {datum: [[HH:MM, prijs], ...]}
+    months = defaultdict(dict)  # 'YYYY-MM' -> {date: [[HH:MM, price], ...]}
 
     def update(d, fields):
         row = dict(daily.get(d, {"date": d, "elec": None, "elec_min": None, "elec_max": None, "gas": None}))
@@ -265,7 +266,7 @@ def main():
 
     for d, slots in elec.items():
         vals = [v for _, v in slots]
-        if len(vals) < 20:   # onvolledige dag
+        if len(vals) < 20:   # incomplete day
             continue
         update(d, {"elec": round(sum(vals) / len(vals), 2),
                    "elec_min": round(min(vals), 2), "elec_max": round(max(vals), 2)})
@@ -274,7 +275,7 @@ def main():
         vals = [v for _, v in slots]
         update(d, {"gas": round(sum(vals) / len(vals), 2)})
 
-    # dagprijzen per maand bewaren (alle dagen, zodat je elke vorige dag kunt bekijken)
+    # store day prices per month (all days, so every previous day can be viewed)
     for m, days_in_month in months.items():
         f = DATA / "day" / f"{m}.json"
         existing = load(f, {})
@@ -292,9 +293,9 @@ def main():
         "last_elec": max((d for d, r in daily.items() if r.get("elec") is not None), default=None),
         "errors": errors[-5:],
     })
-    print(f"{len(changed)} dagen bijgewerkt, {len(daily)} dagen totaal, {len(errors)} fouten")
+    print(f"{len(changed)} days updated, {len(daily)} days total, {len(errors)} errors")
     for e in errors:
-        print("  fout:", e)
+        print("  error:", e)
     if errors and not daily:
         sys.exit(1)
 

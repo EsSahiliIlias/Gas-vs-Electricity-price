@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="nl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Day-ahead België</title>
+<title>Day-ahead Belgium</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
@@ -47,75 +47,76 @@
 <body>
 <main>
   <header>
-    <h1>Day-ahead België</h1>
-    <span class="muted" id="status">Laden…</span>
+    <h1>Day-ahead Belgium</h1>
+    <span class="muted" id="status">Loading…</span>
   </header>
 
   <section class="cards">
-    <div class="card"><div class="label">Stroom vandaag (gem.)</div><div class="value" id="c-elec">–</div><div class="sub" id="c-elec-sub"></div></div>
-    <div class="card"><div class="label">Stroom morgen (gem.)</div><div class="value" id="c-tom">–</div><div class="sub" id="c-tom-sub">beschikbaar na ±13:00</div></div>
-    <div class="card"><div class="label">Gas day-ahead vandaag</div><div class="value" id="c-gas">–</div><div class="sub" id="c-gas-sub"></div></div>
-    <div class="card"><div class="label">Stroom ÷ gas</div><div class="value" id="c-ratio">–</div><div class="sub">≈ 2× = gascentrale zet de prijs</div></div>
+    <div class="card"><div class="label">Electricity today (avg.)</div><div class="value" id="c-elec">–</div><div class="sub" id="c-elec-sub"></div></div>
+    <div class="card"><div class="label">Electricity tomorrow (avg.)</div><div class="value" id="c-tom">–</div><div class="sub" id="c-tom-sub">available after ±13:00</div></div>
+    <div class="card"><div class="label">Gas day-ahead today</div><div class="value" id="c-gas">–</div><div class="sub" id="c-gas-sub"></div></div>
+    <div class="card"><div class="label">Electricity ÷ gas</div><div class="value" id="c-ratio">–</div><div class="sub">≈ 2× = gas plant sets the price</div></div>
   </section>
 
   <section class="panel">
     <div class="row">
-      <h2>Day-ahead per dag</h2>
+      <h2>Day-ahead per day</h2>
       <div class="nav">
-        <button id="prev" aria-label="Vorige dag">◀</button>
-        <input type="date" id="pick" aria-label="Kies een dag">
-        <button id="next" aria-label="Volgende dag">▶</button>
-        <button id="today">Vandaag</button>
+        <button id="prev" aria-label="Previous day">◀</button>
+        <input type="date" id="pick" aria-label="Pick a day">
+        <button id="next" aria-label="Next day">▶</button>
+        <button id="today">Today</button>
       </div>
     </div>
     <div class="stats">
-      <div class="stat">Gemiddeld<b id="s-avg">–</b></div>
-      <div class="stat">Laagste<b id="s-min">–</b></div>
-      <div class="stat">Hoogste<b id="s-max">–</b></div>
-      <div class="stat">Gas die dag<b id="s-gas">–</b></div>
+      <div class="stat">Average<b id="s-avg">–</b></div>
+      <div class="stat">Lowest<b id="s-min">–</b></div>
+      <div class="stat">Highest<b id="s-max">–</b></div>
+      <div class="stat">Gas that day<b id="s-gas">–</b></div>
     </div>
     <div class="chart"><canvas id="day"></canvas></div>
-    <div class="note">Groene balken zijn goedkoper dan de brandstofkosten van een gascentrale (stippellijn = gasprijs ÷ 50% rendement). Daar drukken zon en wind de prijs. Oranje balken liggen erboven, daar zetten gascentrales (plus CO₂-kosten) de prijs.</div>
+    <div class="note">Green bars are cheaper than the fuel cost of a gas plant (dashed line = gas price ÷ 50% efficiency): solar and wind push the price down. Orange bars are above it: gas plants (plus CO₂ costs) set the price.</div>
   </section>
 
   <section class="panel">
     <div class="row">
-      <h2>Productieplanning per brandstof (Elia)</h2>
-      <span class="muted" id="mix-date"></span>
+      <h2>Generation schedule by fuel (Elia)</h2>
+      <div class="seg" id="mixmode"><button data-m="day" class="on">Day</button><button data-m="week">Week</button></div>
     </div>
+    <div class="muted" id="mix-date" style="margin:-4px 0 8px"></div>
     <div class="chart" style="height:320px"><canvas id="mix"></canvas></div>
-    <div class="note" id="mix-note"></div>
+    <div class="note" id="mix-note" style="margin:0"></div>
   </section>
 
   <section class="panel">
     <div class="row">
-      <h2>Trend (€/MWh, excl. btw)</h2>
+      <h2>Trend (€/MWh, excl. VAT)</h2>
       <div class="seg" id="range">
         <button data-d="30">30d</button><button data-d="90" class="on">90d</button>
-        <button data-d="365">1j</button><button data-d="730">2j</button>
+        <button data-d="365">1y</button><button data-d="730">2y</button>
       </div>
     </div>
     <div class="chart"><canvas id="daily"></canvas></div>
     <div class="note" id="corr"></div>
   </section>
 
-  <p class="note">Bronnen: stroom = EPEX day-ahead prijszone België via Energy-Charts (Fraunhofer ISE). Gas = TTF day-ahead via EnergyZero. Productieplanning = Elia Open Data (dataset ods176). Voor de Belgische ZTP bestaat geen gratis dagprijs, maar de ZTP volgt de TTF bijna één op één. Dagelijks bijgewerkt door GitHub Actions.</p>
+  <p class="note">Sources: electricity = EPEX day-ahead, Belgian bidding zone, via Energy-Charts (Fraunhofer ISE). Gas = TTF day-ahead via EnergyZero. Generation schedule = Elia Open Data (dataset ods176). There is no free daily price for the Belgian ZTP hub, but ZTP tracks TTF almost one-to-one. Updated daily by GitHub Actions.</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const fmt = (v, d=0) => v == null ? '–' : v.toLocaleString('nl-BE', {minimumFractionDigits:d, maximumFractionDigits:d});
+const fmt = (v, d=0) => v == null ? '–' : v.toLocaleString('en-GB', {minimumFractionDigits:d, maximumFractionDigits:d});
 const iso = d => d.toLocaleDateString('sv-SE', {timeZone: 'Europe/Brussels'});
 const addDays = (s, n) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0,10); };
 const today = iso(new Date()), tomorrow = addDays(today, 1);
-const nice = s => new Date(s + 'T12:00:00Z').toLocaleDateString('nl-BE', {weekday:'short', day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
+const nice = s => new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
 
 let mixMonths = {}, mixChart;
 const FUELS = [
-  ['Nuclear','Kernenergie','#E8925B'], ['Natural Gas','Aardgas','#C9C7BF'], ['Other Fossil Fuels','Andere fossiel','#9A8FA3'],
-  ['Other','Overig','#D9534F'], ['Biofuels','Biobrandstof','#0F7B6C'], ['Water','Water','#3C64B1'],
-  ['Wind Offshore','Wind op zee','#6EC1E4'], ['Wind Onshore','Wind op land','#A8D8B9'], ['Solar','Zon','#F2D43D'], ['Solar PV','Zon','#F2D43D'],
+  ['Nuclear','Nuclear','#E8925B'], ['Natural Gas','Natural gas','#C9C7BF'], ['Other Fossil Fuels','Other fossil','#9A8FA3'],
+  ['Other','Other','#D9534F'], ['Biofuels','Biofuels','#0F7B6C'], ['Water','Water','#3C64B1'],
+  ['Wind Offshore','Wind offshore','#6EC1E4'], ['Wind Onshore','Wind onshore','#A8D8B9'], ['Solar','Solar','#F2D43D'], ['Solar PV','Solar','#F2D43D'],
 ];
 let allDaily = [], byDate = {}, months = {}, dailyChart, dayChart, days = 90, shown = today, first = null, last = null;
 
@@ -142,8 +143,8 @@ function cards() {
   const set = (id, v) => document.getElementById(id).textContent = v;
   set('c-elec', t?.elec != null ? `€${fmt(t.elec)}` : '–');
   set('c-elec-sub', t?.elec != null ? `${fmt(t.elec/10,1)} ct/kWh · min ${fmt(t.elec_min)} / max ${fmt(t.elec_max)}` : '');
-  set('c-tom', m?.elec != null ? `€${fmt(m.elec)}` : 'nog niet');
-  set('c-tom-sub', m?.elec != null ? `${fmt(m.elec/10,1)} ct/kWh · min ${fmt(m.elec_min)} / max ${fmt(m.elec_max)}` : 'beschikbaar na ±13:00');
+  set('c-tom', m?.elec != null ? `€${fmt(m.elec)}` : 'not yet');
+  set('c-tom-sub', m?.elec != null ? `${fmt(m.elec/10,1)} ct/kWh · min ${fmt(m.elec_min)} / max ${fmt(m.elec_max)}` : 'available after ±13:00');
   set('c-gas', t?.gas != null ? `€${fmt(t.gas)}` : '–');
   set('c-gas-sub', t?.gas != null ? `${fmt(t.gas/10,2)} ct/kWh · per MWh` : '');
   set('c-ratio', (t?.elec != null && t?.gas) ? `${fmt(t.elec/t.gas,2)}×` : '–');
@@ -154,9 +155,9 @@ function drawTrend() {
   const rows = allDaily.filter(r => r.date >= since);
   const labels = rows.map(r => days > 90 ? r.date.slice(2, 7) : r.date.slice(5));
   const ds = [
-    {label:'Stroom BE (gem.)', data: rows.map(r=>r.elec), borderColor:css('--elec'), backgroundColor:css('--elec'), pointRadius:0, borderWidth:2, tension:.2},
+    {label:'Electricity BE (avg.)', data: rows.map(r=>r.elec), borderColor:css('--elec'), backgroundColor:css('--elec'), pointRadius:0, borderWidth:2, tension:.2},
     {label:'Gas', data: rows.map(r=>r.gas), borderColor:css('--gas'), backgroundColor:css('--gas'), pointRadius:0, borderWidth:2, tension:.2},
-    {label:'Gas ÷ 50% (gascentrale)', data: rows.map(r=>r.gas != null ? r.gas/0.5 : null), borderColor:css('--plant'), backgroundColor:css('--plant'), borderDash:[6,4], pointRadius:0, borderWidth:2, tension:.2},
+    {label:'Gas ÷ 50% (gas plant)', data: rows.map(r=>r.gas != null ? r.gas/0.5 : null), borderColor:css('--plant'), backgroundColor:css('--plant'), borderDash:[6,4], pointRadius:0, borderWidth:2, tension:.2},
   ];
   if (dailyChart) { dailyChart.data.labels = labels; dailyChart.data.datasets = ds; dailyChart.update(); }
   else {
@@ -170,7 +171,7 @@ function drawTrend() {
   const r = pearson(both.map(x=>x.gas), both.map(x=>x.elec));
   const ratio = both.length ? both.reduce((a,x)=>a+x.elec,0) / both.reduce((a,x)=>a+x.gas,0) : null;
   document.getElementById('corr').textContent = r == null ? '' :
-    `Correlatie stroom–gas over deze periode: r = ${fmt(r,2)} · stroom is gemiddeld ${fmt(ratio,2)}× de gasprijs (${both.length} dagen). Tik op een punt in de grafiek om die dag te bekijken.`;
+    `Electricity–gas correlation over this period: r = ${fmt(r,2)} · electricity averaged ${fmt(ratio,2)}× the gas price (${both.length} days). Tap a point in the chart to open that day.`;
 }
 
 async function dayData(d) {
@@ -192,18 +193,18 @@ async function showDay(d) {
   set('s-avg', info.elec != null ? `€${fmt(info.elec)}` : '–');
   if (slots.length) {
     const mn = slots.reduce((a,b)=> b[1] < a[1] ? b : a), mx = slots.reduce((a,b)=> b[1] > a[1] ? b : a);
-    set('s-min', `€${fmt(mn[1])} om ${mn[0]}`); set('s-max', `€${fmt(mx[1])} om ${mx[0]}`);
+    set('s-min', `€${fmt(mn[1])} at ${mn[0]}`); set('s-max', `€${fmt(mx[1])} at ${mx[0]}`);
   } else { set('s-min', '–'); set('s-max', '–'); }
   set('s-gas', info.gas != null ? `€${fmt(info.gas)}` : '–');
   const labels = slots.map(s => s[0]);
   const ds = [
-    {type:'bar', label:`Stroom BE · ${nice(d)}`, data: slots.map(s=>s[1]),
+    {type:'bar', label:`Electricity BE · ${nice(d)}`, data: slots.map(s=>s[1]),
      backgroundColor: slots.map(s => gp != null && s[1] < gp ? css('--low') : css('--elec')), borderRadius:2, barPercentage:.95, categoryPercentage:1},
     {type:'line', label:'Gas ÷ 50%', data: slots.map(()=>gp), borderColor:css('--plant'), borderDash:[6,4], pointRadius:0, borderWidth:2},
   ];
   const o = opts();
   o.scales.x = { ticks: { autoSkip:true, maxTicksLimit: 12, maxRotation:0 } };
-  if (!slots.length) o.plugins.title = { display:true, text: d > (last || today) ? 'Nog niet gepubliceerd (komt rond 13:00)' : 'Geen data voor deze dag' };
+  if (!slots.length) o.plugins.title = { display:true, text: d > (last || today) ? 'Not published yet (expected around 13:00)' : 'No data for this day' };
   if (dayChart) dayChart.destroy();
   dayChart = new Chart(document.getElementById('day'), {data:{labels, datasets:ds}, options:o});
   showMix(d);
@@ -215,27 +216,63 @@ async function mixData(d) {
   return mixMonths[m][d];
 }
 
+let mixMode = 'day';
+
+function hourly(times, vals) {
+  const h = {};
+  times.forEach((t, i) => { const k = t.slice(0, 2); (h[k] = h[k] || []).push(vals[i]); });
+  return Object.keys(h).sort().map(k => [k, h[k].reduce((a, b) => a + b, 0) / h[k].length]);
+}
+
 async function showMix(d) {
-  const mix = await mixData(d);
-  document.getElementById('mix-date').textContent = nice(d);
   const note = document.getElementById('mix-note');
+  note.textContent = '';
   if (mixChart) { mixChart.destroy(); mixChart = null; }
-  if (!mix) { note.textContent = 'Geen productiedata voor deze dag (beschikbaar voor de laatste 60 dagen en morgen na ±15:00).'; return; }
+  const dates = mixMode === 'week' ? [6,5,4,3,2,1,0].map(n => addDays(d, -n)) : [d];
+  document.getElementById('mix-date').textContent = mixMode === 'week' ? `${nice(dates[0])} – ${nice(d)}` : nice(d);
+
+  const labels = [], fuels = {}, price = [];
+  for (const day of dates) {
+    const mix = await mixData(day);
+    if (!mix) continue;
+    const short = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday:'short', timeZone:'UTC'});
+    const n0 = labels.length;
+    if (mixMode === 'week') {
+      const any = hourly(mix.t, Object.values(mix.fuels)[0]);
+      any.forEach(([h]) => labels.push(`${short} ${h}:00`));
+      for (const [k, v] of Object.entries(mix.fuels)) {
+        fuels[k] = fuels[k] || [];
+        while (fuels[k].length < n0) fuels[k].push(null);
+        hourly(mix.t, v).forEach(([, x]) => fuels[k].push(x));
+      }
+      const pmap = Object.fromEntries(hourly((await dayData(day)).map(s => s[0]), (await dayData(day)).map(s => s[1])));
+      any.forEach(([h]) => price.push(pmap[h] ?? null));
+    } else {
+      mix.t.forEach(t => labels.push(t));
+      for (const [k, v] of Object.entries(mix.fuels)) fuels[k] = [...v];
+      const pmap = Object.fromEntries((await dayData(day)).map(s => [s[0], s[1]]));
+      mix.t.forEach(t => price.push(pmap[t] ?? null));
+    }
+  }
+  if (!labels.length) { note.textContent = 'No generation data for this period.'; return; }
+
   const known = FUELS.map(f => f[0]);
-  const extra = Object.keys(mix.fuels).filter(k => !known.includes(k)).map(k => [k, k, '#888780']);
-  const list = [...FUELS, ...extra].filter(f => mix.fuels[f[0]]);
-  const ds = list.map(([key, name, color]) => ({ label: name, data: mix.fuels[key], borderColor: color, backgroundColor: color + 'CC',
-    fill: true, pointRadius: 0, borderWidth: 1, stack: 'mix', tension: .2 }));
+  const extra = Object.keys(fuels).filter(k => !known.includes(k)).map(k => [k, k, '#888780']);
+  const list = [...FUELS, ...extra].filter(f => fuels[f[0]]);
+  const ds = list.map(([key, name, color]) => ({ label: name, data: fuels[key], borderColor: color, backgroundColor: color + 'CC',
+    fill: true, pointRadius: 0, borderWidth: 1, stack: 'mix', tension: .2, yAxisID: 'y', order: 2 }));
+  ds.push({ label: 'Electricity price BE', data: price, borderColor: css('--text'), backgroundColor: css('--text'), fill: false,
+    pointRadius: 0, borderWidth: 1.5, tension: .2, yAxisID: 'y1', order: 1 });
   const o = opts();
-  o.scales = { x: { ticks: { autoSkip:true, maxTicksLimit:12, maxRotation:0 } }, y: { stacked: true, min: 0, title: { display:true, text:'MW' } } };
-  o.plugins.tooltip.callbacks.label = c => `${c.dataset.label}: ${fmt(c.parsed.y)} MW`;
+  o.scales = {
+    x: { ticks: { autoSkip: mixMode !== 'week', maxTicksLimit: 12, maxRotation: 0,
+         callback(v) { const l = this.getLabelForValue(v); return mixMode === 'week' ? (l.endsWith(' 00:00') ? l.slice(0, -6) : null) : l; } } },
+    y: { stacked: true, min: 0, title: { display: true, text: 'MW' } },
+    y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: '€/MWh' } },
+  };
+  o.plugins.tooltip.callbacks.label = c => c.dataset.yAxisID === 'y1' ? `Price: €${fmt(c.parsed.y, 1)}/MWh` : `${c.dataset.label}: ${fmt(c.parsed.y)} MW`;
   o.plugins.legend.labels.boxWidth = 10;
-  mixChart = new Chart(document.getElementById('mix'), { type:'line', data:{ labels: mix.t, datasets: ds }, options:o });
-  const tot = list.map(([key, name]) => [name, mix.fuels[key].reduce((a,b)=>a+b,0) / mix.fuels[key].length]);
-  const sum = tot.reduce((a,x)=>a+x[1],0);
-  const gas = tot.find(x => x[0] === 'Aardgas');
-  note.textContent = `Gepland gemiddeld ${fmt(sum)} MW. ` + (gas ? `Aardgas levert ${fmt(gas[1])} MW (${fmt(gas[1]/sum*100)}%): hoe groter dat deel, hoe sterker de stroomprijs aan de gasprijs hangt. ` : '') +
-    'Dit is de planning van de centrales met een contract bij Elia; kleine zonnepanelen op daken zitten er niet in.';
+  mixChart = new Chart(document.getElementById('mix'), { type: 'line', data: { labels, datasets: ds }, options: o });
 }
 
 async function load() {
@@ -250,8 +287,8 @@ async function load() {
   cards(); drawTrend(); await showDay(shown);
   try {
     const s = await j('data/meta.json');
-    const t = new Date(s.updated).toLocaleString('nl-BE', {timeZone:'Europe/Brussels', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
-    document.getElementById('status').textContent = `Bijgewerkt ${t}` + (s.errors?.length ? ' · let op: fout bij ophalen' : '');
+    const t = new Date(s.updated).toLocaleString('en-GB', {timeZone:'Europe/Brussels', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+    document.getElementById('status').textContent = `Updated ${t}` + (s.errors?.length ? ' · warning: fetch error' : '');
   } catch (e) {}
 }
 
@@ -259,12 +296,16 @@ document.getElementById('prev').onclick = () => showDay(addDays(shown, -1));
 document.getElementById('next').onclick = () => showDay(addDays(shown, 1));
 document.getElementById('today').onclick = () => showDay(today);
 document.getElementById('pick').onchange = e => e.target.value && showDay(e.target.value);
+document.getElementById('mixmode').onclick = e => {
+  if (!e.target.dataset.m) return; mixMode = e.target.dataset.m;
+  document.querySelectorAll('#mixmode button').forEach(b => b.classList.toggle('on', b === e.target)); showMix(shown);
+};
 document.getElementById('range').onclick = e => {
   if (!e.target.dataset.d) return; days = +e.target.dataset.d;
   document.querySelectorAll('#range button').forEach(b => b.classList.toggle('on', b === e.target)); drawTrend();
 };
 
-load().catch(e => document.getElementById('status').textContent = 'Nog geen data. Start de workflow in GitHub Actions.');
+load().catch(e => document.getElementById('status').textContent = 'No data yet. Run the workflow in GitHub Actions.');
 setInterval(load, 15 * 60 * 1000);
 </script>
 </body>

@@ -1,13 +1,13 @@
-name: Prijzen bijwerken
+name: Update prices
 
 on:
   schedule:
-    # Tijden in UTC. De prijzen van morgen komen rond 13:00 NL-tijd binnen.
-    # Twee runs voor de zekerheid (GitHub-cron loopt soms wat achter).
-    - cron: "17 12 * * *"   # 13:17 (winter) / 14:17 (zomer) NL-tijd
-    - cron: "47 15 * * *"   # 16:47 / 17:47 NL-tijd
-  workflow_dispatch: {}     # handmatig starten via tabblad Actions
-  push:                     # ook draaien als het script of deze workflow verandert
+    # Times in UTC. Tomorrow's prices are published around 13:00 Brussels time.
+    # Two runs to be safe (GitHub cron is sometimes delayed).
+    - cron: "17 12 * * *"   # 13:17 (winter) / 14:17 (summer) Brussels time
+    - cron: "47 15 * * *"   # 16:47 / 17:47 Brussels time
+  workflow_dispatch: {}     # start manually from the Actions tab
+  push:                     # also run when the script or this workflow changes
     branches: [main]
     paths: [fetch.py, .github/workflows/update.yml]
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: prijzen
+  group: prices
   cancel-in-progress: false
 
 jobs:
@@ -28,17 +28,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Prijzen ophalen
+      - name: Fetch prices
         run: python fetch.py
 
-      - name: Wijzigingen committen
+      - name: Commit changes
         run: |
-          git config user.name "prijzen-bot"
+          git config user.name "prices-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/
           if git diff --cached --quiet; then
-            echo "Geen nieuwe data."
+            echo "No new data."
           else
-            git commit -m "Prijzen bijgewerkt $(date -u +%Y-%m-%d)"
+            git commit -m "Prices updated $(date -u +%Y-%m-%d)"
             git push
           fi
