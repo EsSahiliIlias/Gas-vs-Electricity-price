@@ -7,6 +7,9 @@ on:
     - cron: "17 12 * * *"   # 13:17 (winter) / 14:17 (zomer) NL-tijd
     - cron: "47 15 * * *"   # 16:47 / 17:47 NL-tijd
   workflow_dispatch: {}     # handmatig starten via tabblad Actions
+  push:                     # ook draaien als het script of deze workflow verandert
+    branches: [main]
+    paths: [fetch.py, .github/workflows/update.yml]
 
 permissions:
   contents: write

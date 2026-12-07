@@ -144,7 +144,9 @@ def main():
     args = ap.parse_args()
 
     daily_file = DATA / "daily.json"
-    daily = {r["date"]: r for r in load(daily_file, [])}
+    meta = load(DATA / "meta.json", {})
+    # versie 2 = alleen België. Oude (Nederlandse) data wordt bij de eerste run vervangen.
+    daily = {r["date"]: r for r in load(daily_file, [])} if meta.get("version") == 2 else {}
     today = today_be()
     end = today + timedelta(days=1)   # morgen komt rond 13:00 binnen
     errors = []
@@ -152,16 +154,15 @@ def main():
     elec = collect(fetch_elec_be, start_for(daily, "elec", today, args.days), end, errors, "stroom BE")
     gas = collect(fetch_gas, start_for(daily, "gas", today, args.days), end, errors, "gas")
 
-    changed = 0
+    changed = set()
     months = defaultdict(dict)  # 'YYYY-MM' -> {datum: [[HH:MM, prijs], ...]}
 
     def update(d, fields):
-        nonlocal changed
         row = dict(daily.get(d, {"date": d, "elec": None, "elec_min": None, "elec_max": None, "gas": None}))
         row.update(fields)
         if daily.get(d) != row:
             daily[d] = row
-            changed += 1
+            changed.add(d)
 
     for d, slots in elec.items():
         vals = [v for _, v in slots]
@@ -183,13 +184,14 @@ def main():
 
     save(daily_file, [daily[d] for d in sorted(daily)])
     save(DATA / "meta.json", {
+        "version": 2,
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "days": len(daily),
         "first": min(daily) if daily else None,
         "last_elec": max((d for d, r in daily.items() if r.get("elec") is not None), default=None),
         "errors": errors[-5:],
     })
-    print(f"{changed} dagen bijgewerkt, {len(daily)} dagen totaal, {len(errors)} fouten")
+    print(f"{len(changed)} dagen bijgewerkt, {len(daily)} dagen totaal, {len(errors)} fouten")
     for e in errors:
         print("  fout:", e)
     if errors and not daily:

@@ -1,10 +1,14 @@
-# Stroom vs gas
+# Day-ahead België: stroom en gas
 
-Een dashboard dat elke dag de Nederlandse **day-ahead stroomprijs (EPEX)** en **gasprijs (TTF)** bijhoudt en laat zien hoe sterk de stroomprijs aan de gasprijs hangt.
+Een dashboard dat elke dag de **Belgische day-ahead stroomprijs** (EPEX, prijszone BE) en de **day-ahead gasprijs** bijhoudt. Je kunt elke vorige dag terugkijken, per kwartier of per uur.
 
 Je hebt geen server en geen laptop nodig die aan blijft staan:
-- **GitHub Actions** draait elke dag `fetch.py`. Dat script haalt de prijzen op bij de gratis EnergyZero API en commit ze naar `data/`.
+- **GitHub Actions** draait elke dag `fetch.py` en commit de nieuwe prijzen naar `data/`.
 - **GitHub Pages** host `index.html`, en dat leest de JSON-bestanden in.
+
+**Bronnen** (gratis, je hebt geen API-sleutel nodig):
+- Stroom BE: de Energy-Charts API van Fraunhofer ISE (EPEX day-ahead).
+- Gas: TTF day-ahead via EnergyZero. Voor de Belgische ZTP bestaat geen gratis dagprijs, alleen een maandindex. De ZTP volgt de TTF bijna één op één.
 
 ## Installeren (eenmalig, ongeveer 5 minuten)
 
@@ -32,9 +36,9 @@ Let op: GitHub zet geplande workflows uit als er 60 dagen geen activiteit in de 
 |---|---|
 | `fetch.py` | Haalt de prijzen op (alleen standaard-Python). Werkt ook lokaal: `python fetch.py` |
 | `.github/workflows/update.yml` | Dagelijkse planning (cron) en commit van nieuwe data |
-| `index.html` | Dashboard (Chart.js) |
-| `data/daily.json` | Daggemiddelden: stroom gem/min/max en gas, in €/MWh excl. btw |
-| `data/hourly.json` | Uurprijzen stroom van de laatste 14 dagen |
+| `index.html` | Dashboard (Chart.js): dagkiezer, trendgrafiek, kaarten |
+| `data/daily.json` | Per dag: stroom BE gem/min/max en gas, in €/MWh excl. btw |
+| `data/day/JJJJ-MM.json` | Alle day-ahead prijzen per dag (kwartier, of uur vóór oktober 2025), per maand. Ongeveer 0,5 MB per jaar |
 | `data/meta.json` | Tijdstip van de laatste update en eventuele fouten |
 
-Gas wordt omgerekend van €/m³ naar €/MWh met 9,769 kWh/m³. De stippellijn "gas ÷ 50%" staat voor de brandstofkosten van een gascentrale met 50% rendement.
+De stippellijn "gas ÷ 50%" staat voor de brandstofkosten van een gascentrale met 50% rendement.
