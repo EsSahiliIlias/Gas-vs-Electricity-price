@@ -15,7 +15,7 @@ It needs no server and no laptop that stays on:
 
 ## How often is it updated?
 
-Twice a day, at about 13:17 and 16:47 Brussels time (one hour later in summer). Tomorrow's prices are published around 13:00. GitHub cron sometimes runs 10 to 30 minutes late, which is normal. You can also start a run by hand: **Actions → Update prices → Run workflow**. The workflow also runs automatically when `fetch.py` or the workflow file changes.
+Twice a day, at about 07:07 (morning) and 14:03 Brussels time (one hour later in summer). Tomorrow's prices are published around 13:00. GitHub cron sometimes runs 10 to 30 minutes late, which is normal. You can also start a run by hand: **Actions → Update prices → Run workflow**. The workflow also runs automatically when `fetch.py` or the workflow file changes.
 
 If a source returns an error (for example "Too Many Requests"), the script waits and retries. Days that are still missing are filled in automatically on the next run.
 

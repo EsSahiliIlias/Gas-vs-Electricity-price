@@ -254,7 +254,7 @@ async function showMix(d) {
       mix.t.forEach(t => price.push(pmap[t] ?? null));
     }
   }
-  if (!labels.length) { note.textContent = 'No generation data for this period.'; return; }
+  if (!labels.length) { note.textContent = d >= today ? 'Elia has not published the schedule for this day yet. It is picked up at the next update (07:07 or 14:03).' : 'No generation data for this period.'; return; }
 
   const known = FUELS.map(f => f[0]);
   const extra = Object.keys(fuels).filter(k => !known.includes(k)).map(k => [k, k, '#888780']);

@@ -2,10 +2,9 @@ name: Update prices
 
 on:
   schedule:
-    # Times in UTC. Tomorrow's prices are published around 13:00 Brussels time.
-    # Two runs to be safe (GitHub cron is sometimes delayed).
-    - cron: "17 12 * * *"   # 13:17 (winter) / 14:17 (summer) Brussels time
-    - cron: "47 15 * * *"   # 16:47 / 17:47 Brussels time
+    # Times in UTC (Brussels = UTC+1 in winter, UTC+2 in summer).
+    - cron: "7 6 * * *"     # morning: 07:07 Brussels time (08:07 in summer)
+    - cron: "3 13 * * *"    # afternoon: 14:03 Brussels time (15:03 in summer), after tomorrow's prices are out
   workflow_dispatch: {}     # start manually from the Actions tab
   push:                     # also run when the script or this workflow changes
     branches: [main]
