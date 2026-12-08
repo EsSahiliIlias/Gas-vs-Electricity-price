@@ -80,7 +80,7 @@
 
   <section class="panel">
     <div class="row">
-      <h2>Generation schedule by fuel (Elia)</h2>
+      <h2>Generation and load (Elia)</h2>
       <div class="seg" id="mixmode"><button data-m="day" class="on">Day</button><button data-m="week">Week</button></div>
     </div>
     <div class="muted" id="mix-date" style="margin:-4px 0 8px"></div>
@@ -100,7 +100,7 @@
     <div class="note" id="corr"></div>
   </section>
 
-  <p class="note">Sources: electricity = EPEX day-ahead, Belgian bidding zone, via Energy-Charts (Fraunhofer ISE). Gas = TTF day-ahead via EnergyZero. Generation schedule = Elia Open Data (dataset ods176). There is no free daily price for the Belgian ZTP hub, but ZTP tracks TTF almost one-to-one. Updated daily by GitHub Actions.</p>
+  <p class="note">Sources: electricity = EPEX day-ahead, Belgian bidding zone, via Energy-Charts (Fraunhofer ISE). Gas = TTF day-ahead via EnergyZero. Generation schedule and total load = Elia Open Data (datasets ods176, ods001, ods002). There is no free daily price for the Belgian ZTP hub, but ZTP tracks TTF almost one-to-one. Updated daily by GitHub Actions.</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -112,7 +112,7 @@ const addDays = (s, n) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d
 const today = iso(new Date()), tomorrow = addDays(today, 1);
 const nice = s => new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
 
-let mixMonths = {}, mixChart;
+let mixMonths = {}, loadMonths = {}, mixChart;
 const FUELS = [
   ['Nuclear','Nuclear','#E8925B'], ['Natural Gas','Natural gas','#C9C7BF'], ['Other Fossil Fuels','Other fossil','#9A8FA3'],
   ['Other','Other','#D9534F'], ['Biofuels','Biofuels','#0F7B6C'], ['Water','Water','#3C64B1'],
@@ -220,8 +220,14 @@ let mixMode = 'day';
 
 function hourly(times, vals) {
   const h = {};
-  times.forEach((t, i) => { const k = t.slice(0, 2); (h[k] = h[k] || []).push(vals[i]); });
+  times.forEach((t, i) => { const k = t.slice(0, 2); if (vals[i] != null) (h[k] = h[k] || []).push(vals[i]); });
   return Object.keys(h).sort().map(k => [k, h[k].reduce((a, b) => a + b, 0) / h[k].length]);
+}
+
+async function loadData(d) {
+  const m = d.slice(0, 7);
+  if (!(m in loadMonths)) { try { loadMonths[m] = await j(`data/load/${m}.json`); } catch (e) { loadMonths[m] = {}; } }
+  return loadMonths[m][d];
 }
 
 async function showMix(d) {
@@ -231,7 +237,7 @@ async function showMix(d) {
   const dates = mixMode === 'week' ? [6,5,4,3,2,1,0].map(n => addDays(d, -n)) : [d];
   document.getElementById('mix-date').textContent = mixMode === 'week' ? `${nice(dates[0])} – ${nice(d)}` : nice(d);
 
-  const labels = [], fuels = {}, price = [];
+  const labels = [], fuels = {}, price = [], loadM = [], loadF = [];
   for (const day of dates) {
     const mix = await mixData(day);
     if (!mix) continue;
@@ -247,11 +253,17 @@ async function showMix(d) {
       }
       const pmap = Object.fromEntries(hourly((await dayData(day)).map(s => s[0]), (await dayData(day)).map(s => s[1])));
       any.forEach(([h]) => price.push(pmap[h] ?? null));
+      const ld = await loadData(day);
+      const lm = ld ? Object.fromEntries(hourly(ld.t, ld.m)) : {}, lf = ld ? Object.fromEntries(hourly(ld.t, ld.f)) : {};
+      any.forEach(([h]) => { loadM.push(lm[h] ?? null); loadF.push(lf[h] ?? null); });
     } else {
       mix.t.forEach(t => labels.push(t));
       for (const [k, v] of Object.entries(mix.fuels)) fuels[k] = [...v];
       const pmap = Object.fromEntries((await dayData(day)).map(s => [s[0], s[1]]));
       mix.t.forEach(t => price.push(pmap[t] ?? null));
+      const ld = await loadData(day);
+      const lm = ld ? Object.fromEntries(ld.t.map((t, i) => [t, ld.m[i]])) : {}, lf = ld ? Object.fromEntries(ld.t.map((t, i) => [t, ld.f[i]])) : {};
+      mix.t.forEach(t => { loadM.push(lm[t] ?? null); loadF.push(lf[t] ?? null); });
     }
   }
   if (!labels.length) { note.textContent = d >= today ? 'Elia has not published the schedule for this day yet. It is picked up at the next update (07:07 or 14:03).' : 'No generation data for this period.'; return; }
@@ -261,11 +273,15 @@ async function showMix(d) {
   const list = [...FUELS, ...extra].filter(f => fuels[f[0]]);
   const ds = list.map(([key, name, color]) => ({ label: name, data: fuels[key], borderColor: color, backgroundColor: color + 'CC',
     fill: true, pointRadius: 0, borderWidth: 1, stack: 'mix', tension: .2, yAxisID: 'y', order: 2 }));
+  if (loadM.some(v => v != null)) ds.push({ label: 'Total load (measured)', data: loadM, borderColor: '#7F77DD', backgroundColor: '#7F77DD',
+    fill: false, pointRadius: 0, borderWidth: 2, tension: .2, yAxisID: 'y', stack: 'load-m', order: 0 });
+  if (loadF.some(v => v != null)) ds.push({ label: 'Total load (forecast)', data: loadF, borderColor: '#7F77DD', backgroundColor: '#7F77DD',
+    borderDash: [5, 4], fill: false, pointRadius: 0, borderWidth: 1.5, tension: .2, yAxisID: 'y', stack: 'load-f', order: 0 });
   ds.push({ label: 'Electricity price BE', data: price, borderColor: css('--text'), backgroundColor: css('--text'), fill: false,
     pointRadius: 0, borderWidth: 1.5, tension: .2, yAxisID: 'y1', order: 1 });
   const o = opts();
   o.scales = {
-    x: { ticks: { autoSkip: mixMode !== 'week', maxTicksLimit: 12, maxRotation: 0,
+    x: { ticks: { autoSkip: mixMode !== 'week', maxTicksLimit: 7, maxRotation: 0,
          callback(v) { const l = this.getLabelForValue(v); return mixMode === 'week' ? (l.endsWith(' 00:00') ? l.slice(0, -6) : null) : l; } } },
     y: { stacked: true, min: 0, title: { display: true, text: 'MW' } },
     y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: '€/MWh' } },
@@ -283,7 +299,7 @@ async function load() {
   const pick = document.getElementById('pick');
   if (first) pick.min = first;
   if (last) pick.max = last;
-  months = {}; mixMonths = {};
+  months = {}; mixMonths = {}; loadMonths = {};
   cards(); drawTrend(); await showDay(shown);
   try {
     const s = await j('data/meta.json');

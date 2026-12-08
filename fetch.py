@@ -238,6 +238,103 @@ def update_mix(today, end, errors):
     print(f"generation mix: {sum(len(v) for v in months.values())} days updated")
 
 
+# ------------------------------------------------------------ total load (Elia)
+LOAD_HIST, LOAD_NRT = "ods001", "ods002"   # historical / near-real-time measured and forecasted total load
+_SCHEMAS = {}
+
+
+def elia_schema(ds):
+    if ds not in _SCHEMAS:
+        meta = http_json(f"{ELIA}/{ds}")
+        _SCHEMAS[ds] = meta.get("fields") or meta.get("dataset", {}).get("fields", [])
+    return _SCHEMAS[ds]
+
+
+def load_fields(ds):
+    """Find the time, measured-load and day-ahead-forecast fields in an Elia load dataset."""
+    fields = elia_schema(ds)
+    names = [f["name"] for f in fields]
+    nums = [f["name"] for f in fields if f.get("type") in ("double", "int", "decimal")]
+    time_f = next(f["name"] for f in fields if f.get("type") == "datetime")
+    measured = next((n for n in nums if n.lower() in ("totalload", "measured", "load")), None) or \
+        next((f["name"] for f in fields if f["name"] in nums and (f.get("label") or "").lower() == "total load"), None)
+    dayahead = next((n for n in nums if "dayahead" in n.lower() and "confidence" not in n.lower()), None)
+    return {"time": time_f, "measured": measured, "dayahead": dayahead, "all": names}
+
+
+def fetch_load(ds, start, end):
+    f = load_fields(ds)
+    cols = [c for c in (f["measured"], f["dayahead"]) if c]
+    frm = local_midnight_utc(start).strftime("%Y-%m-%dT%H:%M:%SZ")
+    till = local_midnight_utc(end + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({
+        "where": f"{f['time']} >= date'{frm}' AND {f['time']} < date'{till}'",
+        "select": ",".join([f["time"]] + cols),
+        "timezone": "UTC",
+    })
+    rows = http_json(f"{ELIA}/{ds}/exports/json?{q}")
+    per_day = defaultdict(dict)
+    for r in rows:
+        ts = datetime.fromisoformat(str(r[f["time"]]).replace("Z", "+00:00")).astimezone(timezone.utc)
+        loc = to_local(ts)
+        m = r.get(f["measured"]) if f["measured"] else None
+        fc = r.get(f["dayahead"]) if f["dayahead"] else None
+        per_day[loc.date().isoformat()][loc.strftime("%H:%M")] = (m, fc)
+    return per_day
+
+
+def update_load(today, end, errors):
+    """Store total load per month in data/load/YYYY-MM.json as {date: {"t": [...], "m": [...], "f": [...]}}."""
+    existing_all = {}
+    for f in (DATA / "load").glob("*.json"):
+        existing_all.update(load(f, {}))
+    days = [today - timedelta(days=i) for i in range(MIX_DAYS, -2, -1)]
+
+    def complete(d):
+        r = existing_all.get(d.isoformat())
+        return r and sum(x is not None for x in r["m"]) >= 90
+    todo = [d for d in days if d >= today - timedelta(days=2) or not complete(d)]
+    if not todo:
+        return
+    merged = defaultdict(dict)
+    recent = [d for d in todo if d >= today - timedelta(days=2)]
+    older = [d for d in todo if d < today - timedelta(days=2)]
+    jobs = []
+    if older:
+        jobs.append((LOAD_HIST, older[0], older[-1]))
+    if recent:
+        jobs += [(LOAD_NRT, recent[0], recent[-1]), (LOAD_HIST, recent[0], recent[-1])]
+    for ds, a, b in jobs:
+        cur = a
+        while cur <= b:
+            chunk_end = min(cur + timedelta(days=6), b)
+            try:
+                for d, slots in fetch_load(ds, cur, chunk_end).items():
+                    for t, (m, fc) in slots.items():
+                        om, of = merged[d].get(t, (None, None))
+                        merged[d][t] = (om if om is not None else m, of if of is not None else fc)
+            except Exception as e:
+                errors.append(f"total load {ds} {cur}..{chunk_end}: {e}")
+                break
+            time.sleep(1)
+            cur = chunk_end + timedelta(days=1)
+    months = defaultdict(dict)
+    for d, slots in merged.items():
+        times = sorted(slots)
+        if len(times) < 20:
+            continue
+        rnd = lambda v: None if v is None else round(float(v), 1)
+        months[d[:7]][d] = {"t": times, "m": [rnd(slots[t][0]) for t in times], "f": [rnd(slots[t][1]) for t in times]}
+    for m, days_in_month in months.items():
+        f = DATA / "load" / f"{m}.json"
+        ex = load(f, {})
+        ex.update(days_in_month)
+        save(f, dict(sorted(ex.items())))
+    if _SCHEMAS:
+        print("Elia load fields:", {ds: {k: v for k, v in load_fields(ds).items() if k != "all"} for ds in _SCHEMAS})
+    print(f"total load: {sum(len(v) for v in months.values())} days updated")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=730, help="days of history on the first run")
@@ -283,6 +380,7 @@ def main():
         save(f, dict(sorted(existing.items())))
 
     update_mix(today, end, errors)
+    update_load(today, end, errors)
 
     save(daily_file, [daily[d] for d in sorted(daily)])
     save(DATA / "meta.json", {
