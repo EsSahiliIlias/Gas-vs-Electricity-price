@@ -1,1 +1,1 @@
-{"version":2,"updated":"2027-01-01T14:49:45Z","days":757,"first":"2024-12-07","last_elec":"2027-01-02","errors":[]}
+{"version":2,"updated":"2027-01-01T20:50:15Z","days":757,"first":"2024-12-07","last_elec":"2027-01-02","errors":["electricity BE 2026-12-31..2027-01-02: HTTP Error 504: Gateway Time-out"]}
